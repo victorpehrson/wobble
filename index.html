@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Vippebrættet</title>
+<meta name="claude:search" content="Et vippespil til telefon og iPad: vip enheden for at trille en metalkugle gennem en træbane fra start til målhullet, uden om huller og forhindringer. Syv baner med labyrinter, hulfelter og bevægelige huller. Kan også styres med fingeren eller piletasterne. Minder om et klassisk kuglelabyrint-spil i træ.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#2a1a10;--ink:#fbecd6;--acc:#ffb703;--hud:#1c110a}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 Fredoka,system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#hud{position:fixed;left:0;right:0;top:0;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));background:var(--hud);height:calc(52px + env(safe-area-inset-top));z-index:2}
+#hud b{font-weight:600;font-size:18px}
+#hud span{opacity:.85;font-size:15px}
+#stats{display:flex;gap:14px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;min-height:44px;padding:0 16px;cursor:pointer;color:#2a1a10;background:var(--acc)}
+button.ghost{background:#4a2f1d;color:var(--ink)}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#menu{min-height:36px;padding:0 12px}
+canvas{position:fixed;left:0;top:0;display:block}
+#ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(20,11,6,.72);z-index:3}
+#ov[hidden]{display:none}
+.card{background:#3b2416;border-radius:22px;padding:26px 22px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.card h1{font-size:40px;line-height:1.05;margin:0 0 8px;color:var(--acc)}
+.card h2{font-size:30px;line-height:1.1;margin:0 0 8px;color:var(--acc)}
+.card p{margin:0 0 16px;opacity:.9}
+.row{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.lv{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0 4px}
+.lv button{min-width:48px;padding:0}
+.lv button:disabled{opacity:.35;cursor:default}
+.small{font-size:13px;opacity:.7;margin-top:14px}
+#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--hud);padding:8px 16px;border-radius:999px;font-size:15px;opacity:0;transition:opacity .3s;z-index:2;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<div id="hud">
+  <b id="lvl">Bane 1</b>
+  <div id="stats"><span id="falls">Fald: 0</span><span id="time">0,0 s</span></div>
+  <button id="menu" class="ghost">Menu</button>
+</div>
+<canvas id="c"></canvas>
+<div id="toast"></div>
+<div id="ov">
+  <div class="card" id="card">
+    <h1>Vippebrættet</h1>
+    <p>Vip enheden og tril kuglen hen til det gyldne hul. Pas på de sorte huller: falder du i, starter kuglen forfra.</p>
+    <div class="row">
+      <button id="bTilt">Start med vip</button>
+      <button id="bTouch" class="ghost">Styr med fingeren</button>
+    </div>
+    <div class="lv" id="lvls"></div>
+    <p class="small">Hold enheden, som du vil spille, når du trykker start. Den vinkel bliver "vandret".</p>
+  </div>
+</div>
+<script>
+{
+const W=100,H=140,BR=3,HR=4.3,GR=4.6,G=560,FR=0.55,REST=0.35,T=3;
+const $=id=>document.getElementById(id);
+const cv=$('c'),cx=cv.getContext('2d');
+
+// ---------- levels ----------
+function rng(seed){return()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646}}
+function maze(cols,rows,seed,holeCount){
+  const r=rng(seed),cw=W/cols,ch=H/rows,N=cols*rows;
+  const vis=new Array(N).fill(false),right=new Array(N).fill(true),down=new Array(N).fill(true);
+  const st=[0];vis[0]=true;
+  while(st.length){
+    const c=st[st.length-1],x=c%cols,y=(c/cols)|0,nb=[];
+    if(x>0&&!vis[c-1])nb.push([c-1,'l']);if(x<cols-1&&!vis[c+1])nb.push([c+1,'r']);
+    if(y>0&&!vis[c-cols])nb.push([c-cols,'u']);if(y<rows-1&&!vis[c+cols])nb.push([c+cols,'d']);
+    if(!nb.length){st.pop();continue}
+    const[n,d]=nb[(r()*nb.length)|0];
+    if(d=='r')right[c]=false;if(d=='l')right[n]=false;if(d=='d')down[c]=false;if(d=='u')down[n]=false;
+    vis[n]=true;st.push(n);
+  }
+  const walls=[];
+  for(let c=0;c<N;c++){const x=c%cols,y=(c/cols)|0;
+    if(right[c]&&x<cols-1)walls.push({x:(x+1)*cw-T/2,y:y*ch-T/2,w:T,h:ch+T});
+    if(down[c]&&y<rows-1)walls.push({x:x*cw-T/2,y:(y+1)*ch-T/2,w:cw+T,h:T});}
+  // dead ends (cells with 3 walls) become traps
+  const open=c=>{const x=c%cols,y=(c/cols)|0;let k=0;
+    if(x<cols-1&&!right[c])k++;if(x>0&&!right[c-1])k++;if(y<rows-1&&!down[c])k++;if(y>0&&!down[c-cols])k++;return k};
+  const dead=[];for(let c=1;c<N-1;c++)if(open(c)==1)dead.push(c);
+  const holes=[];
+  while(holes.length<holeCount&&dead.length){const c=dead.splice((r()*dead.length)|0,1)[0];
+    holes.push({x:(c%cols+.5)*cw,y:(((c/cols)|0)+.5)*ch})}
+  return{start:{x:cw/2,y:ch/2},goal:{x:W-cw/2,y:H-ch/2},walls,holes};
+}
+function corridor(pts,off,step){
+  const holes=[];
+  for(let i=0;i<pts.length-1;i++){const[a,b]=[pts[i],pts[i+1]],dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy),nx=-dy/L,ny=dx/L;
+    for(let t=0;t<=L;t+=step)for(const s of[-1,1]){const x=a[0]+dx*t/L+nx*off*s,y=a[1]+dy*t/L+ny*off*s;
+      if(x<3||x>W-3||y<3||y>H-3)continue;
+      if(distSeg(x,y,pts)<off-1)continue;
+      if(holes.some(h=>Math.hypot(h.x-x,h.y-y)<step*.8))continue;
+      holes.push({x,y})}}
+  return holes;
+}
+function distSeg(x,y,pts){let m=1e9;for(let i=0;i<pts.length-1;i++){const[a,b]=[pts[i],pts[i+1]],dx=b[0]-a[0],dy=b[1]-a[1];
+  let t=((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy);t=Math.max(0,Math.min(1,t));m=Math.min(m,Math.hypot(x-a[0]-dx*t,y-a[1]-dy*t))}return m}
+
+const LEVELS=[
+ {name:'Første rul',start:{x:12,y:12},goal:{x:84,y:127},
+  walls:[{x:0,y:44,w:70,h:4},{x:30,y:92,w:70,h:4}],
+  holes:[{x:46,y:68},{x:88,y:110}]},
+ {name:'Zigzag',start:{x:10,y:12},goal:{x:86,y:130},
+  walls:[{x:0,y:28,w:76,h:4},{x:24,y:57,w:76,h:4},{x:0,y:86,w:76,h:4},{x:24,y:115,w:76,h:4}],
+  holes:[{x:42,y:44},{x:64,y:73},{x:36,y:102},{x:88,y:100}]},
+ {name:'Hulfeltet',start:{x:50,y:10},goal:{x:50,y:130},
+  walls:[{x:0,y:72,w:12,h:4},{x:88,y:72,w:12,h:4},{x:44,y:22,w:12,h:3}],
+  holes:[{x:20,y:35},{x:50,y:37},{x:80,y:35},{x:8,y:58},{x:35,y:60},{x:65,y:60},{x:92,y:58},{x:22,y:85},{x:50,y:86},{x:78,y:85},{x:36,y:108},{x:64,y:108},{x:10,y:112},{x:90,y:112}]},
+ Object.assign(maze(4,6,7,3),{name:'Labyrinten'}),
+ {name:'Glidende huller',start:{x:50,y:10},goal:{x:50,y:131},
+  walls:[{x:0,y:24,w:38,h:4},{x:62,y:24,w:38,h:4},{x:0,y:116,w:38,h:4},{x:62,y:116,w:38,h:4}],
+  holes:[{x:50,y:42,amp:34,spd:1.3},{x:50,y:60,amp:34,spd:1.7,ph:2},{x:50,y:78,amp:34,spd:1.1,ph:4},{x:50,y:96,amp:34,spd:2,ph:1}]},
+ (()=>{const p=[[14,10],[14,48],[84,48],[84,92],[16,92],[16,128],[70,128]];
+  return{name:'Den smalle sti',start:{x:14,y:10},goal:{x:72,y:128},walls:[],holes:corridor(p,11,9)}})(),
+ (()=>{const m=maze(5,7,42,4);m.name='Mesterlabyrinten';
+  m.holes.push({x:50,y:70,amp:6,spd:2.4});return m})(),
+];
+
+// ---------- state ----------
+let save={max:0};try{save=JSON.parse(localStorage.getItem('vippe'))||save}catch(e){}
+function store(){try{localStorage.setItem('vippe',JSON.stringify(save))}catch(e){}}
+let li=0,lv,ball,falls=0,t0=0,elapsed=0,state='menu',mode=null,flip=false,scale=1,ox=0,oy=0,clock=0;
+const tilt={x:0,y:0},base={b:null,g:null},raw={b:0,g:0},keys={};
+let drag=null,gotMotion=false;
+
+function tr(p){return flip?{x:p.y,y:p.x}:{x:p.x,y:p.y}}
+function build(){
+  const L=LEVELS[li];
+  lv={name:L.name,start:tr(L.start),goal:tr(L.goal),
+    walls:[...L.walls,{x:-10,y:-10,w:W+20,h:10},{x:-10,y:H,w:W+20,h:10},{x:-10,y:0,w:10,h:H},{x:W,y:0,w:10,h:H}].map(w=>flip?{x:w.y,y:w.x,w:w.h,h:w.w}:w),
+    holes:L.holes.map(h=>Object.assign({},h,tr(h)))};
+}
+function loadLevel(i){li=i;build();resetBall();falls=0;elapsed=0;
+  $('lvl').textContent=`Bane ${i+1}/${LEVELS.length}`;$('falls').textContent='Fald: 0';toast(LEVELS[i].name)}
+function resetBall(){ball={x:lv.start.x,y:lv.start.y,vx:0,vy:0,s:1,fall:null}}
+
+// ---------- layout ----------
+function layout(){
+  const dpr=Math.min(devicePixelRatio||1,3),vw=innerWidth,top=$('hud').offsetHeight,vh=innerHeight-top;
+  const nf=vw>vh;if(nf!==flip){flip=nf;if(lv){const p={x:ball.x,y:ball.y};build();ball.x=p.y;ball.y=p.x;const v=ball.vx;ball.vx=ball.vy;ball.vy=v}}
+  const bw=flip?H:W,bh=flip?W:H,pad=10;
+  scale=Math.min((vw-pad*2)/bw,(vh-pad*2)/bh);ox=(vw-bw*scale)/2;oy=top+(vh-bh*scale)/2;
+  cv.width=vw*dpr;cv.height=innerHeight*dpr;cv.style.width=vw+'px';cv.style.height=innerHeight+'px';
+  cx.setTransform(dpr,0,0,dpr,0,0);makeWood(bw,bh,dpr);
+}
+let wood;
+function makeWood(bw,bh,dpr){
+  wood=document.createElement('canvas');const w=bw*scale,h=bh*scale;wood.width=w*dpr;wood.height=h*dpr;
+  const g=wood.getContext('2d');g.scale(dpr,dpr);
+  const gr=g.createLinearGradient(0,0,w,h);gr.addColorStop(0,'#e0a96d');gr.addColorStop(1,'#c98b4f');g.fillStyle=gr;g.fillRect(0,0,w,h);
+  const r=rng(99);g.lineWidth=1;
+  for(let i=0;i<70;i++){const y=r()*h,a=r()*6+2;g.strokeStyle=`rgba(110,60,25,${.05+r()*.1})`;g.beginPath();
+    for(let x=0;x<=w;x+=8){const yy=y+Math.sin(x/(30+a*8)+i)*a;x?g.lineTo(x,yy):g.moveTo(x,yy)}g.stroke()}
+}
+
+// ---------- input ----------
+function onOri(e){if(e.beta==null)return;gotMotion=true;raw.b=e.beta;raw.g=e.gamma;if(base.b==null)calibrate()}
+function calibrate(){base.b=raw.b;base.g=raw.g}
+function screenAngle(){return(screen.orientation&&screen.orientation.angle)||window.orientation||0}
+function readTilt(){
+  if(mode=='tilt'&&gotMotion){
+    let db=raw.b-base.b,dg=raw.g-base.g,a=((screenAngle()%360)+360)%360,x,y;
+    if(a==90){x=db;y=-dg}else if(a==270){x=-db;y=dg}else if(a==180){x=-dg;y=-db}else{x=dg;y=db}
+    tilt.x=clamp(x,-40,40);tilt.y=clamp(y,-40,40);
+  }else{
+    let x=0,y=0;
+    if(keys.ArrowLeft||keys.a)x-=25;if(keys.ArrowRight||keys.d)x+=25;if(keys.ArrowUp||keys.w)y-=25;if(keys.ArrowDown||keys.s)y+=25;
+    if(drag){x=clamp((drag.x-drag.sx)/2.2,-35,35);y=clamp((drag.y-drag.sy)/2.2,-35,35)}
+    tilt.x=x;tilt.y=y;
+  }
+}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+addEventListener('keydown',e=>{keys[e.key]=true;if(e.key.startsWith('Arrow'))e.preventDefault()});
+addEventListener('keyup',e=>{keys[e.key]=false});
+cv.addEventListener('pointerdown',e=>{drag={sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(drag){drag.x=e.clientX;drag.y=e.clientY}});
+const up=()=>{drag=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+
+async function startTilt(){
+  audioInit();
+  let ok=true;
+  try{if(typeof DeviceOrientationEvent!='undefined'&&DeviceOrientationEvent.requestPermission){ok=(await DeviceOrientationEvent.requestPermission())=='granted'}}catch(e){ok=false}
+  if(ok){addEventListener('deviceorientation',onOri);base.b=null}
+  mode='tilt';go();
+  setTimeout(()=>{if(!gotMotion){mode='touch';toast('Ingen vip-sensor her. Træk med fingeren i stedet',3500)}},1200);
+}
+function startTouch(){audioInit();mode='touch';go();toast('Træk fingeren i den retning, kuglen skal trille',3000)}
+
+// ---------- sound ----------
+let ac;function audioInit(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function beep(f,d,type='sine',v=.15,slide=0){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);
+  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}
+let lastClack=0;
+
+// ---------- physics ----------
+function holePos(h){return h.amp?(flip?{x:h.x,y:h.y+h.amp*Math.sin(clock*h.spd+(h.ph||0))}:{x:h.x+h.amp*Math.sin(clock*h.spd+(h.ph||0)),y:h.y}):h}
+function step(dt){
+  if(ball.fall){ball.fall.t+=dt;const f=ball.fall,k=Math.min(1,f.t/.35);
+    ball.x+=(f.x-ball.x)*Math.min(1,dt*14);ball.y+=(f.y-ball.y)*Math.min(1,dt*14);ball.s=1-k*.7;
+    if(f.t>.45){if(f.goal)win();else{resetBall();}}return}
+  const ax=Math.sin(tilt.x*Math.PI/180)*G,ay=Math.sin(tilt.y*Math.PI/180)*G;
+  const n=6,h=dt/n;
+  for(let i=0;i<n;i++){
+    ball.vx+=ax*h;ball.vy+=ay*h;
+    const f=Math.max(0,1-FR*h);ball.vx*=f;ball.vy*=f;
+    ball.x+=ball.vx*h;ball.y+=ball.vy*h;
+    for(const w of lv.walls)collide(w);
+    for(const ho of lv.holes){const p=holePos(ho),dx=p.x-ball.x,dy=p.y-ball.y,d=Math.hypot(dx,dy);
+      if(d<HR){ball.vx+=dx/d*260*h;ball.vy+=dy/d*260*h}
+      if(d<HR-BR*.55){fallIn(p,false);return}}
+    const g=lv.goal,dx=g.x-ball.x,dy=g.y-ball.y,d=Math.hypot(dx,dy);
+    if(d<GR){ball.vx+=dx/(d||1)*300*h;ball.vy+=dy/(d||1)*300*h}
+    if(d<GR-BR*.6){fallIn(g,true);return}
+  }
+}
+function collide(w){
+  const px=clamp(ball.x,w.x,w.x+w.w),py=clamp(ball.y,w.y,w.y+w.h);
+  let dx=ball.x-px,dy=ball.y-py,d=Math.hypot(dx,dy);
+  if(d>=BR)return;
+  if(d==0){const l=ball.x-w.x,r=w.x+w.w-ball.x,t=ball.y-w.y,b=w.y+w.h-ball.y,m=Math.min(l,r,t,b);
+    dx=m==l?-1:m==r?1:0;dy=m==t?-1:m==b?1:0;d=0;ball.x+=dx*(m+BR);ball.y+=dy*(m+BR)}
+  else{dx/=d;dy/=d;ball.x=px+dx*BR;ball.y=py+dy*BR}
+  const vn=ball.vx*dx+ball.vy*dy;
+  if(vn<0){ball.vx-=(1+REST)*vn*dx;ball.vy-=(1+REST)*vn*dy;
+    const now=performance.now();if(-vn>25&&now-lastClack>60){lastClack=now;beep(220+Math.min(-vn,200),.05,'triangle',Math.min(.25,-vn/600))}}
+}
+function fallIn(p,goal){ball.fall={x:p.x,y:p.y,t:0,goal};ball.vx=ball.vy=0;
+  if(goal){beep(523,.15,'sine',.2);setTimeout(()=>beep(784,.25,'sine',.2),120)}
+  else{beep(300,.4,'sine',.25,60);falls++;$('falls').textContent='Fald: '+falls;try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}}}
+function win(){
+  state='won';const nx=li+1;
+  if(nx>save.max)save.max=Math.min(nx,LEVELS.length-1);store();
+  const last=nx>=LEVELS.length;
+  showCard(`<h2>${last?'Alle baner klaret!':'Bane klaret!'}</h2><p>${fmt(elapsed)} og ${falls} ${falls==1?'fald':'fald'}.</p><div class="row"><button id="bNext">${last?'Spil forfra':'Næste bane'}</button><button id="bAgain" class="ghost">Prøv igen</button></div>`);
+  $('bNext').onclick=()=>{$('ov').hidden=true;loadLevel(last?0:nx);state='play';if(mode=='tilt')calibrate()};
+  $('bAgain').onclick=()=>{$('ov').hidden=true;loadLevel(li);state='play'};
+  $('bNext').focus();
+}
+const fmt=s=>s.toFixed(1).replace('.',',')+' s';
+
+// ---------- draw ----------
+function draw(){
+  const vw=innerWidth,vh=innerHeight;cx.clearRect(0,0,vw,vh);
+  if(!lv)return;
+  const bw=(flip?H:W)*scale,bh=(flip?W:H)*scale,S=v=>v*scale;
+  cx.save();cx.translate(ox,oy);
+  cx.shadowColor='rgba(0,0,0,.55)';cx.shadowBlur=24;cx.fillStyle='#000';cx.fillRect(0,0,bw,bh);cx.shadowBlur=0;
+  cx.drawImage(wood,0,0,bw,bh);cx.beginPath();cx.rect(0,0,bw,bh);cx.clip();
+  // start marker
+  cx.strokeStyle='rgba(90,45,15,.45)';cx.lineWidth=S(.6);cx.setLineDash([S(1.2),S(1.2)]);cx.beginPath();cx.arc(S(lv.start.x),S(lv.start.y),S(BR+1.5),0,7);cx.stroke();cx.setLineDash([]);
+  // holes
+  for(const ho of lv.holes)hole(holePos(ho),HR,false,S);
+  hole(lv.goal,GR,true,S);
+  // walls
+  for(const w of lv.walls.slice(0,-4)){
+    cx.fillStyle='rgba(60,30,10,.35)';cx.fillRect(S(w.x+.8),S(w.y+1),S(w.w),S(w.h));
+    const g=cx.createLinearGradient(0,S(w.y),0,S(w.y+w.h));g.addColorStop(0,'#8a4f26');g.addColorStop(1,'#6b3a1a');
+    cx.fillStyle=g;cx.fillRect(S(w.x),S(w.y),S(w.w),S(w.h));
+    cx.fillStyle='rgba(255,220,170,.25)';cx.fillRect(S(w.x),S(w.y),S(w.w),S(.5));
+  }
+  // frame
+  cx.lineWidth=S(2.2);cx.strokeStyle='#5a3118';cx.strokeRect(S(1.1),S(1.1),bw-S(2.2),bh-S(2.2));
+  // ball
+  const r=S(BR)*ball.s,bx=S(ball.x),by=S(ball.y);
+  if(!ball.fall){cx.fillStyle='rgba(40,20,5,.35)';cx.beginPath();cx.ellipse(bx+r*.35,by+r*.45,r,r*.9,0,0,7);cx.fill()}
+  const g=cx.createRadialGradient(bx-r*.35,by-r*.4,r*.1,bx,by,r);
+  g.addColorStop(0,'#ffffff');g.addColorStop(.25,'#d9dee6');g.addColorStop(.7,'#7b8794');g.addColorStop(1,'#39424d');
+  cx.fillStyle=g;cx.beginPath();cx.arc(bx,by,r,0,7);cx.fill();
+  cx.restore();
+  // tilt indicator for touch
+  if(drag&&mode!='tilt'){cx.strokeStyle='rgba(255,183,3,.7)';cx.lineWidth=3;cx.beginPath();cx.arc(drag.sx,drag.sy,22,0,7);cx.moveTo(drag.sx,drag.sy);cx.lineTo(drag.x,drag.y);cx.stroke()}
+}
+function hole(p,r,goal,S){
+  const x=S(p.x),y=S(p.y),R=S(r);
+  if(goal){cx.fillStyle='#ffb703';cx.beginPath();cx.arc(x,y,R+S(1.3),0,7);cx.fill()}
+  const g=cx.createRadialGradient(x+R*.25,y+R*.3,0,x,y,R);
+  g.addColorStop(0,goal?'#3a2600':'#050302');g.addColorStop(.75,goal?'#5a3c06':'#1a0d05');g.addColorStop(1,goal?'#a86f00':'#4a2a14');
+  cx.fillStyle=g;cx.beginPath();cx.arc(x,y,R,0,7);cx.fill();
+  if(goal){cx.fillStyle='#ffd166';cx.font=`600 ${S(3.2)}px Fredoka,sans-serif`;cx.textAlign='center';cx.textBaseline='middle';cx.fillText('MÅL',x,y-R-S(3.2))}
+}
+
+// ---------- loop ----------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  if(state=='play'){clock+=dt;elapsed+=dt;readTilt();step(dt);$('time').textContent=fmt(elapsed)}
+  draw();requestAnimationFrame(frame);
+}
+
+// ---------- ui ----------
+function showCard(html){$('card').innerHTML=html;$('ov').hidden=false}
+let tt;function toast(s,ms=1800){const t=$('toast');t.textContent=s;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),ms)}
+function levelButtons(){
+  $('lvls').innerHTML=LEVELS.map((L,i)=>`<button class="ghost" data-i="${i}" ${i>save.max?'disabled':''} aria-label="Bane ${i+1}: ${L.name}" ${i==li?'style="outline:2px solid #ffb703"':''}>${i+1}</button>`).join('');
+  $('lvls').onclick=e=>{const b=e.target.closest('button');if(b&&!b.disabled){li=+b.dataset.i;levelButtons()}};
+}
+const menuHTML=$('card').innerHTML;
+function openMenu(){state='menu';showCard(menuHTML);bindMenu()}
+function bindMenu(){
+  $('bTilt').onclick=startTilt;$('bTouch').onclick=startTouch;levelButtons();
+  if(mode){$('bTilt').textContent=mode=='tilt'?'Fortsæt med vip':'Spil med vip';
+    $('bTouch').textContent=mode=='tilt'?'Styr med fingeren':'Fortsæt med fingeren'}
+}
+function go(){$('ov').hidden=true;loadLevel(li);state='play';if(mode=='tilt'){base.b=null;if(gotMotion)calibrate()}}
+$('menu').onclick=openMenu;
+addEventListener('resize',layout);
+if(screen.orientation)screen.orientation.addEventListener('change',()=>{setTimeout(layout,200);if(mode=='tilt')setTimeout(calibrate,400)});
+li=Math.min(save.max,LEVELS.length-1);
+layout();build();resetBall();bindMenu();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
